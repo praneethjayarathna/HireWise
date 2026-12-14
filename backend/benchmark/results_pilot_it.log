@@ -1,0 +1,45 @@
+queries: 14   candidate rows: 152   distinct resumes: 89
+pool size: min 5  median 12  max 12
+domains: {'it': 14}
+labels: {'No Fit': 80, 'Potential Fit': 40, 'Good Fit': 32}
+queries with >=1 relevant (strict): 8
+queries with >=1 relevant (lenient): 14
+
+scoring tfidf ...
+scoring bm25 ...
+scoring random ...
+scoring hirewise ...
+Loading weights:   0%|          | 0/199 [00:00<?, ?it/s]Loading weights: 100%|##########| 199/199 [00:00<00:00, 6159.17it/s]
+  hirewise 10/152  0.09 pair/s  ETA 27 min
+  hirewise 20/152  0.08 pair/s  ETA 28 min
+  hirewise 30/152  0.09 pair/s  ETA 23 min
+  hirewise 40/152  0.09 pair/s  ETA 20 min
+  hirewise 50/152  0.10 pair/s  ETA 18 min
+  hirewise 60/152  0.09 pair/s  ETA 16 min
+  hirewise 70/152  0.09 pair/s  ETA 16 min
+  hirewise 80/152  0.07 pair/s  ETA 16 min
+  hirewise 90/152  0.08 pair/s  ETA 14 min
+  hirewise 100/152  0.08 pair/s  ETA 11 min
+  hirewise 110/152  0.08 pair/s  ETA 9 min
+  hirewise 120/152  0.08 pair/s  ETA 7 min
+  hirewise 130/152  0.08 pair/s  ETA 5 min
+  hirewise 140/152  0.08 pair/s  ETA 2 min
+  hirewise 150/152  0.08 pair/s  ETA 0 min
+  hirewise 152/152  0.08 pair/s  ETA 0 min
+--- binarisation: strict  (queries scored: 8) ---
+   MAP  bm25       0.6347      nDCG@10 0.7419
+   MAP  hirewise   0.6277      nDCG@10 0.7151
+   MAP  tfidf      0.4923      nDCG@10 0.6606
+   MAP  random     0.4225      nDCG@10 0.6446
+   HireWise vs TF-IDF: +27.5% relative (95% CI -6.8% .. +82.6%), p=0.3130
+   >= 15% point estimate: True;  CI lower bound: False
+
+--- binarisation: lenient  (queries scored: 14) ---
+   MAP  bm25       0.6635      nDCG@10 0.7419
+   MAP  hirewise   0.6437      nDCG@10 0.7151
+   MAP  tfidf      0.6003      nDCG@10 0.6606
+   MAP  random     0.5746      nDCG@10 0.6446
+   HireWise vs TF-IDF: +7.2% relative (95% CI -11.6% .. +35.7%), p=0.5433
+   >= 15% point estimate: False;  CI lower bound: False
+
+wrote benchmark/results_pilot_it\report.json

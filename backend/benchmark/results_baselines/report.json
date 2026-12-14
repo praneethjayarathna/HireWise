@@ -1,0 +1,43 @@
+{
+  "config": {
+    "data": "C:/Users/DELL/AppData/Local/Temp/claude/e8501d7e729de856/f8ee0937-c833-4e0f-9dd1-9ccb5b6a3df2/scratchpad/hf_data",
+    "splits": "test,train",
+    "domains": "all",
+    "min_pool": 5,
+    "max_pool": 0,
+    "max_queries": 0,
+    "systems": "tfidf,bm25,random",
+    "out": "benchmark/results_baselines",
+    "threshold": 15.0
+  },
+  "n_queries": 325,
+  "n_pairs": 7915,
+  "results": {
+    "strict": {
+      "n_scored_queries": 137,
+      "MAP": {
+        "tfidf": 0.6791457882548052,
+        "bm25": 0.623828917533382,
+        "random": 0.5189232637984752
+      },
+      "nDCG@10": {
+        "tfidf": 0.7079440886525985,
+        "bm25": 0.6694365307200256,
+        "random": 0.5769812536872422
+      }
+    },
+    "lenient": {
+      "n_scored_queries": 294,
+      "MAP": {
+        "tfidf": 0.7187610330410534,
+        "bm25": 0.6681009372594277,
+        "random": 0.5638826823014678
+      },
+      "nDCG@10": {
+        "tfidf": 0.7079440886525985,
+        "bm25": 0.6694365307200256,
+        "random": 0.5769812536872422
+      }
+    }
+  }
+}

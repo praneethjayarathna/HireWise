@@ -1,0 +1,77 @@
+{
+  "config": {
+    "data": "C:/Users/DELL/AppData/Local/Temp/claude/e8501d7e729de856/f8ee0937-c833-4e0f-9dd1-9ccb5b6a3df2/scratchpad/hf_data",
+    "splits": "test",
+    "domains": "it",
+    "min_pool": 5,
+    "max_pool": 12,
+    "max_queries": 0,
+    "systems": "tfidf,bm25,random,hirewise",
+    "out": "benchmark/results_pilot_it",
+    "threshold": 15.0
+  },
+  "n_queries": 14,
+  "n_pairs": 152,
+  "results": {
+    "strict": {
+      "n_scored_queries": 8,
+      "MAP": {
+        "tfidf": 0.4923003848003848,
+        "bm25": 0.6346906565656566,
+        "random": 0.42251608345358344,
+        "hirewise": 0.6277223124098125
+      },
+      "nDCG@10": {
+        "tfidf": 0.6606451270623575,
+        "bm25": 0.7419154593431204,
+        "random": 0.644567931608453,
+        "hirewise": 0.7151058656171333
+      },
+      "hirewise_vs_tfidf": {
+        "n_queries": 8,
+        "map_system": 0.6277223124098125,
+        "map_baseline": 0.4923003848003848,
+        "abs_delta": 0.13542192760942767,
+        "abs_ci_low": -0.036496663059163104,
+        "abs_ci_high": 0.3394931457431458,
+        "rel_delta_pct": 27.507987357015327,
+        "rel_ci_low_pct": -6.809160518277797,
+        "rel_ci_high_pct": 82.63332678751506,
+        "p_value": 0.31296870312968705,
+        "threshold_pct": 15.0,
+        "meets_threshold_point_estimate": true,
+        "meets_threshold_ci_lower_bound": false
+      }
+    },
+    "lenient": {
+      "n_scored_queries": 14,
+      "MAP": {
+        "tfidf": 0.6003083495302883,
+        "bm25": 0.6634574240951793,
+        "random": 0.5746102178245035,
+        "hirewise": 0.6437274469672429
+      },
+      "nDCG@10": {
+        "tfidf": 0.6606451270623575,
+        "bm25": 0.7419154593431204,
+        "random": 0.644567931608453,
+        "hirewise": 0.7151058656171333
+      },
+      "hirewise_vs_tfidf": {
+        "n_queries": 14,
+        "map_system": 0.6437274469672429,
+        "map_baseline": 0.6003083495302883,
+        "abs_delta": 0.0434190974369546,
+        "abs_ci_low": -0.07593656438044194,
+        "abs_ci_high": 0.18720707438819673,
+        "rel_delta_pct": 7.232799189104716,
+        "rel_ci_low_pct": -11.597258167400959,
+        "rel_ci_high_pct": 35.65734268250388,
+        "p_value": 0.5433456654334566,
+        "threshold_pct": 15.0,
+        "meets_threshold_point_estimate": false,
+        "meets_threshold_ci_lower_bound": false
+      }
+    }
+  }
+}
