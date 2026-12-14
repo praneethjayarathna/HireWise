@@ -10,7 +10,7 @@
         <div class="hero-text">
           <p class="hero-greeting">{{ greeting }},</p>
           <h1 class="hero-name">{{ auth.user?.username ?? 'Recruiter' }}</h1>
-          <p class="hero-sub">What would you like to do today?</p>
+          <!-- <p class="hero-sub">What would you like to do today?</p> -->
         </div>
         <div class="hero-badge">AI-Powered</div>
       </div>
@@ -22,7 +22,7 @@
         <RouterLink to="/jobs/screen" class="card card-primary">
           <div class="card-icon-wrap primary-icon">🏆</div>
           <div class="card-body">
-            <span class="card-tag">Recommended</span>
+            <!-- <span class="card-tag">Recommended</span> -->
             <h2 class="card-title">Resume Screening Dashboard</h2>
             <p class="card-desc">Upload a job description, then screen and rank multiple resumes in one session. Explainable scores for every candidate.</p>
             <div class="card-pills">
@@ -35,18 +35,18 @@
         </RouterLink>
 
         <!-- Secondary: Single matcher -->
-        <RouterLink to="/resume/matcher" class="card card-secondary">
+        <!-- <RouterLink to="/resume/matcher" class="card card-secondary">
           <div class="card-icon-wrap secondary-icon">📊</div>
           <div class="card-body">
             <h2 class="card-title">Single Resume Matcher</h2>
-            <p class="card-desc">Deep-dive analysis of one resume against a job description - sentence-level overview, skills, education, experience.</p>
+            <p class="card-desc">Deep-dive analysis of one resume against a job description - sentence-level overview, skills, education, experience.</p> -->
             <!-- <div class="card-pills">
               <span class="pill">Skill gap analysis</span>
               <span class="pill">Education check</span>
             </div> -->
-          </div>
+          <!-- </div>
           <span class="card-arrow">→</span>
-        </RouterLink>
+        </RouterLink> -->
 
       </div>
 
@@ -56,10 +56,10 @@
           <span class="info-icon">⚡</span>
           <span>SBERT semantic matching - goes beyond keyword search</span>
         </div>
-        <div class="info-chip">
+        <!-- <div class="info-chip">
           <span class="info-icon">🎯</span>
           <span>7-dimension scoring: skills, responsibilities, education, experience, certs, projects</span>
-        </div>
+        </div> -->
         <div class="info-chip">
           <span class="info-icon">📄</span>
           <span>Supports PDF &amp; DOCX resumes and job descriptions</span>
