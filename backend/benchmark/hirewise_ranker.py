@@ -21,11 +21,25 @@ from typing import Dict, List, Tuple
 _BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BACKEND not in sys.path:
     sys.path.insert(0, _BACKEND)
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
 
-import django  # noqa: E402
+# The Colab bundle ships a GPU-aware, caching loader and a Django-free copy of
+# the scoring functions. Install them before jobs.* is imported, so that
+# categorizer/skills_extractor bind to the fast loader rather than the
+# production singleton. Falls back to the Django path when running in the repo.
+_COLAB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "colab")
+if os.environ.get("HIREWISE_FAST_LOADER") == "1" and os.path.isdir(_COLAB):
+    if _COLAB not in sys.path:
+        sys.path.insert(0, _COLAB)
+    import fast_model_loader  # noqa: E402
 
-django.setup()
+    sys.modules["jobs.model_loader"] = fast_model_loader
+    from scoring import _compute_rank_score  # noqa: E402
+else:
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "backend.settings")
+    import django  # noqa: E402
+
+    django.setup()
+    from jobs.views import _compute_rank_score  # noqa: E402
 
 from jobs.categorizer import categorize  # noqa: E402
 from jobs.skills_extractor import (  # noqa: E402
@@ -38,8 +52,6 @@ from jobs.skills_extractor import (  # noqa: E402
     extract_certifications,
     extract_projects,
 )
-from jobs.views import _compute_rank_score  # noqa: E402
-
 
 class HireWiseRanker:
     name = "hirewise"

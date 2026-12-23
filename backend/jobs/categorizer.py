@@ -5,7 +5,8 @@ Strategy
 --------
 1. Split the raw text into sentences / short paragraphs, tracking section
    headers to provide context boosts.
-2. Encode every sentence with SBERT (all-mpnet-base-v2 – higher accuracy).
+2. Encode every sentence with SBERT (see model_loader.get_model – the app runs
+   a fine-tuned all-mpnet-base-v2 checkpoint).
 3. Encode multiple diverse anchor phrases per category and use their mean
    embedding as the category vector.  Anchor embeddings are cached globally
    so they are computed only once per process.
@@ -38,7 +39,9 @@ import numpy as np
 
 from .model_loader import get_model as _get_model
 
-CONFIDENCE_THRESHOLD = 0.25
+CONFIDENCE_THRESHOLD = 0.21   # was 0.25; recalibrated for the fine-tuned
+                              # encoder, whose anchor-vs-sentence scores
+                              # sit lower (see benchmark/calibrate_thresholds.py)
 MULTI_LABEL_MARGIN = 0.05
 CONTEXT_BOOST = 0.15
 

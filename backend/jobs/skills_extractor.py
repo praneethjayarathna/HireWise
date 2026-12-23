@@ -30,9 +30,50 @@ _cert_variants: Optional[Dict[str, List[str]]] = None
 
 _db_lock = threading.Lock()
 
-SKILL_THRESHOLD = 0.55
-MATCH_THRESHOLD = 0.70
-EDU_THRESHOLD = 0.60
+# ---------------------------------------------------------------------------
+# Similarity thresholds
+#
+# Calibrated for the fine-tuned checkpoint in backend/fine-tuned-sbert/ by
+# benchmark/calibrate_thresholds.py, which preserves each gate's selectivity:
+# the quantile a threshold occupied under all-mpnet-base-v2 is reproduced under
+# the fine-tuned distribution. Base-model values are kept in the comments.
+#
+# The shift is not uniform. Fine-tuning on short phrase pairs raised
+# short-vs-short similarity (skill name vs skill name moved +0.19 at the mean)
+# and lowered phrase-vs-sentence similarity (anchor vs resume sentence moved
+# -0.07), so the skill gates rise while every anchor gate falls.
+#
+# Re-run the calibration whenever the encoder changes.
+# ---------------------------------------------------------------------------
+
+SKILL_THRESHOLD = 0.60      # was 0.55 - skill label vs resume sentence
+MATCH_THRESHOLD = 0.80      # was 0.70 - canonical skill vs canonical skill
+EDU_THRESHOLD = 0.60        # unchanged - education label vs resume sentence
+
+# Anchor gates: phrase vs sentence, all shifted down by the fine-tune.
+RESP_ANCHOR_GATE = 0.28     # was 0.35 - responsibility anchors vs sentence
+EXP_ANCHOR_GATE = 0.26      # was 0.30 - experience anchors vs sentence
+EXP_PAIR_GATE = 0.42        # was 0.50 - JD vs resume experience sentence
+
+# Certification and project evidence gates.
+CERT_SKILL_FLOOR = 0.53     # was 0.30 - cert name vs skill name (short vs short)
+CERT_QUAL_GATE = 0.34       # was 0.42 - cert name vs qualification sentence
+PROJ_SKILL_FLOOR = 0.34     # was 0.25 - project text vs skill name
+PROJ_RESP_GATE = 0.37       # was 0.45 - project text vs responsibility sentence
+
+
+def _calibrated(similarity: float, floor: float) -> float:
+    """Rescale a raw cosine so that `floor` maps to 0.0 and 1.0 maps to 1.0.
+
+    Raw cosine between two unrelated English phrases sits around 0.2-0.4, never
+    near zero, so a raw score shown as a percentage reads as a partial match
+    when there is in fact no relationship at all. Anchoring the scale at the
+    gate that already defines "not a match" makes 0% mean 0%. This mirrors the
+    treatment skills already get in compare_skills.
+    """
+    if similarity <= floor:
+        return 0.0
+    return min(1.0, (similarity - floor) / max(1e-9, 1.0 - floor))
 
 # ---------------------------------------------------------------------------
 # Skill database
@@ -1591,7 +1632,7 @@ def _extract_responsibilities(text: str) -> List[str]:
     seen: Set[str] = set()
     responsibilities: List[str] = []
     for i, sentence in enumerate(sentences):
-        if max_sims[i] > 0.35:
+        if max_sims[i] > RESP_ANCHOR_GATE:
             norm = sentence.lower().strip()
             if norm not in seen:
                 seen.add(norm)
@@ -1619,7 +1660,7 @@ def _extract_professional_experience(text: str) -> List[Dict[str, any]]:
     seen: Set[str] = set()
     items: List[Dict[str, any]] = []
     for i, sentence in enumerate(sentences):
-        if max_sims[i] > 0.30:
+        if max_sims[i] > EXP_ANCHOR_GATE:
             norm = sentence.lower().strip()
             if norm not in seen:
                 seen.add(norm)
@@ -1674,7 +1715,7 @@ def _semantic_compare_duties(
             order = np.argsort(similarity_matrix[i])[::-1]
             found = False
             for j in order:
-                if j not in matched_exp and similarity_matrix[i, j] > 0.50:
+                if j not in matched_exp and similarity_matrix[i, j] > EXP_PAIR_GATE:
                     matched.append({
                         "job_duty": responsibilities[i],
                         "experience_duty": exp_texts[j],
@@ -1686,7 +1727,7 @@ def _semantic_compare_duties(
                     break
             if not found:
                 unmatched.append(responsibilities[i])
-        elif best_sim > 0.50:
+        elif best_sim > EXP_PAIR_GATE:
             matched.append({
                 "job_duty": responsibilities[i],
                 "experience_duty": exp_texts[best_j],
@@ -2541,6 +2582,7 @@ def compare_certifications_with_job(
 
     certification_skills_map: List[Dict[str, any]] = []
     total_skills_count = len(job_all_skill_names)
+    _implied = _get_implied_skills_from_certs(resume_certs)
 
     if job_all_skill_names:
         skill_embeddings = model.encode(job_all_skill_names, convert_to_numpy=True, show_progress_bar=False)
@@ -2551,8 +2593,15 @@ def compare_certifications_with_job(
             skill_matches = [
                 {"skill": job_all_skill_names[j], "similarity_score": round(float(skill_sim[i, j]), 3)}
                 for j in range(len(job_all_skill_names))
-                if skill_sim[i, j] >= 0.30
+                if skill_sim[i, j] >= CERT_SKILL_FLOOR
             ]
+            # Curated cert -> skill knowledge beats cosine: a cert that is
+            # listed as conferring a JD skill counts outright.
+            for implied in _implied.get(cert["certification"], set()):
+                if implied in job_all_skill_names and not any(
+                    m["skill"] == implied for m in skill_matches
+                ):
+                    skill_matches.append({"skill": implied, "similarity_score": 1.0})
             skill_matches.sort(key=lambda x: x["similarity_score"], reverse=True)
             certification_skills_map.append({
                 "certification": cert["certification"],
@@ -2578,8 +2627,13 @@ def compare_certifications_with_job(
     # --- Qualification requirement matching ---
     # Find JD sentences that mention credential/certification requirements and
     # check if any resume cert satisfies them.
+    # Only sentences that actually talk about credentials. The previous pattern
+    # also fired on bare 'require'/'prefer'/'qualif', which matches ordinary
+    # skill and experience requirements - sentences no certificate could ever
+    # satisfy. They inflated the coverage denominator several-fold and capped
+    # the score far below 100% for any candidate.
     _qual_trigger = re.compile(
-        r'\b(certif|credential|qualif|accredit|licensed|prefer|require)\w*\b', re.I
+        r'\b(certif\w*|credential\w*|accredit\w*|licens\w*|chartered)\b', re.I
     )
     job_sentences = [
         s.strip() for s in re.split(r'[.\n]', job_text)
@@ -2599,7 +2653,7 @@ def compare_certifications_with_job(
         for i, cert in enumerate(resume_certs):
             best_j = int(np.argmax(qual_sim[i]))
             best_sim = float(qual_sim[i, best_j])
-            if best_sim >= 0.42 and best_j not in matched_qual_idx:
+            if best_sim >= CERT_QUAL_GATE and best_j not in matched_qual_idx:
                 matched_qual_idx.add(best_j)
                 qualification_matches.append({
                     "certification": cert["certification"],
@@ -2610,15 +2664,21 @@ def compare_certifications_with_job(
     high_relevance = sum(1 for c in certification_skills_map if c["has_relevance"])
     overall_match_score = round(high_relevance / len(resume_certs) * 100, 1) if resume_certs else 0
 
-    # ── Bipartite SBERT Coverage scoring ─────────────────────────────────────
+    # ── Relevance and coverage scoring ─────────────────────────────────────
     #
     # Relevance component: for each candidate cert, find its maximum cosine
     # similarity to any JD skill. The mean across all certs measures how
     # domain-relevant the candidate's certifications are.
     if job_all_skill_names:
-        # skill_sim shape: (n_certs, n_skills) — already computed above
-        max_skill_sims = skill_sim.max(axis=1)          # (n_certs,)
-        relevance_score = float(max_skill_sims.mean())
+        # How many of the candidate's certifications are on-topic for this job.
+        #
+        # Dividing instead by the JD's full skill list - as this did - sets an
+        # unreachable bar: certifications are supplementary evidence, and nobody
+        # holds credentials covering every skill in a job ad. Four perfectly
+        # relevant certs against a ten-skill JD scored 0.50 no matter how good
+        # they were. Scoring the certificates the candidate actually holds also
+        # makes this agree with the card's own "N relate to skills sought".
+        relevance_score = high_relevance / len(resume_certs) if resume_certs else 0.0
     else:
         relevance_score = 0.5                           # no JD skills → neutral
 
@@ -2628,26 +2688,44 @@ def compare_certifications_with_job(
     # so unmatched JD requirements penalise the coverage score.
     _COV_MIN = 0.35
     if job_sentences:
-        # qual_sim shape: (n_certs, n_qual_sentences) → transpose for JD-centric view
+        # A JD credential requirement is either SPECIFIC - it names a known
+        # certification, e.g. "AWS Certified Solutions Architect required" - or
+        # GENERIC, e.g. "a relevant professional certification is preferred".
+        #
+        # A specific requirement is satisfied by the best unused cert whose name
+        # matches it. A generic one names nothing to match against, so cosine
+        # against a concrete cert name scores low however well qualified the
+        # candidate is; it is satisfied by holding any job-relevant certificate.
         jd_req_sim = qual_sim.T                         # (n_qual_sentences, n_certs)
-        n_jd_reqs  = len(job_sentences)
+        n_jd_reqs = len(job_sentences)
         used_certs: Set[int] = set()
         matched_sim_sum = 0.0
 
-        for j in range(n_jd_reqs):
-            # candidates not yet assigned
+        for j, requirement in enumerate(job_sentences):
+            req_lower = requirement.lower()
+            names_specific_cert = any(
+                variant in req_lower
+                for variants in CERTIFICATION_PATTERNS.values()
+                for variant in variants
+            )
+
+            if not names_specific_cert:
+                if high_relevance > 0:
+                    matched_sim_sum += 1.0
+                continue
+
             available = [
                 (float(jd_req_sim[j, i]), i)
                 for i in range(len(resume_certs))
                 if i not in used_certs
             ]
             if not available:
-                break
+                continue
             best_sim, best_i = max(available, key=lambda x: x[0])
             if best_sim >= _COV_MIN:
-                matched_sim_sum += best_sim
+                matched_sim_sum += _calibrated(best_sim, _COV_MIN)
                 used_certs.add(best_i)
-            # requirements below threshold contribute 0 to the sum
+            # requirements left unmatched contribute 0
 
         coverage_score = matched_sim_sum / n_jd_reqs
     else:
@@ -2738,8 +2816,25 @@ def compare_projects_with_job(
             skill_matches = [
                 {"skill": job_all_skill_names[j], "similarity_score": round(float(skill_sim[i, j]), 3)}
                 for j in range(len(job_all_skill_names))
-                if skill_sim[i, j] >= 0.25
+                if skill_sim[i, j] >= PROJ_SKILL_FLOOR
             ]
+            # A skill written verbatim in the project text is evidence, not a
+            # guess: take it outright rather than relying on the embedding of a
+            # long stack listing scoring above a gate against a short label.
+            _lex = extract_skills_with_scores(
+                f"{proj.get('project_title', '')} {proj.get('description', '')}"
+            )
+            _lex_names = {n for cat in _lex.values() for n in cat}
+            for name in _lex_names:
+                if name not in job_all_skill_names:
+                    continue
+                existing = next((m for m in skill_matches if m["skill"] == name), None)
+                if existing is None:
+                    skill_matches.append({"skill": name, "similarity_score": 1.0})
+                else:
+                    # Found by embedding too - verbatim presence is the stronger
+                    # evidence, so promote it rather than leaving the cosine.
+                    existing["similarity_score"] = 1.0
             skill_matches.sort(key=lambda x: x["similarity_score"], reverse=True)
             # Quality score for this project: max similarity to any JD skill
             proj_quality = max((s["similarity_score"] for s in skill_matches), default=0.0)
@@ -2748,6 +2843,7 @@ def compare_projects_with_job(
                 "confidence": proj["confidence"],
                 "description": proj["description"],
                 "related_skills": [s["skill"] for s in skill_matches],
+                "related_skills_scored": skill_matches,
                 "related_skills_count": len(skill_matches),
                 "has_relevance": len(skill_matches) > 0,
                 "quality_score": proj_quality,
@@ -2780,7 +2876,7 @@ def compare_projects_with_job(
         for i, proj in enumerate(resume_projects):
             best_j = int(np.argmax(resp_sim[i]))
             best_sim = float(resp_sim[i, best_j])
-            if best_sim >= 0.45 and best_j not in matched_resp_idx:
+            if best_sim >= PROJ_RESP_GATE and best_j not in matched_resp_idx:
                 matched_resp_idx.add(best_j)
                 responsibility_matches.append({
                     "project_title": proj["project_title"],
@@ -2791,14 +2887,30 @@ def compare_projects_with_job(
     high_relevance = sum(1 for p in projects_skills_map if p["has_relevance"])
     overall_match_score = round(high_relevance / len(resume_projects) * 100, 1) if resume_projects else 0
 
-    # ── Bipartite SBERT Coverage scoring ─────────────────────────────────────
+    # Every JD skill the portfolio evidences, across all projects.
+    #
+    # Only skills written verbatim in the project text count as demonstrated
+    # (similarity 1.0, set by the lexical pass). Embedding matches above
+    # PROJ_SKILL_FLOOR still populate the displayed chips, but letting them
+    # count as evidence rewarded merely adjacent technology: an ETL portfolio
+    # of Pandas/Airflow/Snowflake scored above a React portfolio on a JD that
+    # actually asks for React.
+    demonstrated: Set[str] = set()
+    for entry in projects_skills_map:
+        for sk in entry.get("related_skills_scored", []):
+            if sk["similarity_score"] >= 1.0:
+                demonstrated.add(sk["skill"])
+
+    # ── Relevance and coverage scoring ─────────────────────────────────────
     #
     # Relevance: for each project, its max cosine similarity to any JD skill.
     # Mean across projects measures overall skill-domain fit.
     if job_all_skill_names:
-        # skill_sim shape: (n_projects, n_skills) — already computed above
-        max_skill_sims = skill_sim.max(axis=1)           # (n_projects,)
-        relevance_score = float(max_skill_sims.mean())
+        # Share of JD skills the portfolio demonstrates, counted over the union
+        # of every project's related skills. Was mean(max cosine), which scored
+        # a portfolio covering 9 of 10 required skills at ~0.48 because it
+        # compared long project prose against short skill names.
+        relevance_score = len(demonstrated) / len(job_all_skill_names)
     else:
         relevance_score = 0.5                            # no JD skills → neutral
 
@@ -2808,9 +2920,31 @@ def compare_projects_with_job(
     # We match project→responsibility (not JD→project) so a small number of
     # projects is not unfairly penalised against many JD duty sentences.
     if job_resp_sentences:
-        # resp_sim shape: (n_projects, n_resp) — already computed above
-        max_resp_sims = resp_sim.max(axis=1)             # (n_projects,)
-        coverage_score = float(max_resp_sims.mean())
+        # What share of the JD's responsibilities the portfolio actually
+        # evidences. Two changes from the previous formula:
+        #
+        #  * It averages over RESPONSIBILITIES, not over projects. The old
+        #    version took each project's best match to any duty, so two
+        #    projects addressing the same single duty scored full marks while
+        #    every other duty went unmet - despite the label saying "coverage".
+        #
+        #  * A responsibility that names skills is scored on whether those
+        #    skills are demonstrated, which is countable. Project descriptions
+        #    are terse stack listings, so prose-to-prose cosine against a duty
+        #    sentence often sits under the gate and collapsed the whole
+        #    component to zero. Semantic similarity is kept only as the
+        #    fallback for duties that name no skill at all.
+        per_resp: List[float] = []
+        for j, sentence in enumerate(job_resp_sentences):
+            resp_skills = {
+                n for cat in extract_skills_with_scores(sentence).values() for n in cat
+            }
+            relevant = resp_skills & set(job_all_skill_names)
+            if relevant:
+                per_resp.append(len(relevant & demonstrated) / len(relevant))
+            else:
+                per_resp.append(_calibrated(float(resp_sim[:, j].max()), PROJ_RESP_GATE))
+        coverage_score = float(np.mean(per_resp)) if per_resp else 0.0
     else:
         coverage_score = 0.0
 

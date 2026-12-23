@@ -105,6 +105,9 @@ def main() -> None:
     ap.add_argument("--out", default="benchmark/results")
     ap.add_argument("--threshold", type=float, default=15.0,
                     help="required relative MAP improvement, percent")
+    ap.add_argument("--model-tag", default="",
+                    help="names the HireWise arm (e.g. base, finetuned); keeps "
+                         "each arm's score cache and run label separate")
     args = ap.parse_args()
 
     paths = [os.path.join(args.data, f"{s}.csv") for s in args.splits.split(",")]
@@ -144,11 +147,18 @@ def main() -> None:
         print("scoring random ...", flush=True)
         runs["random"] = score_lexical(queries, RandomBaseline())
     if "hirewise" in wanted:
-        tag = f"{args.splits.replace(',', '-')}_{args.domains.replace(',', '-')}"
-        print("scoring hirewise ...", flush=True)
-        runs["hirewise"] = score_hirewise(
+        mt = args.model_tag or "base"
+        tag = f"{args.splits.replace(',', '-')}_{args.domains.replace(',', '-')}_{mt}"
+        label = f"hirewise-{mt}"
+        print(f"scoring {label} ...", flush=True)
+        runs[label] = score_hirewise(
             queries, os.path.join(args.out, f"hirewise_scores_{tag}.jsonl")
         )
+        try:
+            import fast_model_loader
+            print("  [cache]", fast_model_loader.cache_report(), flush=True)
+        except Exception:
+            pass
 
     os.makedirs(args.out, exist_ok=True)
     qrels = {q.qid: q.labels for q in queries}
@@ -167,25 +177,26 @@ def main() -> None:
             "MAP": {n: mx.mean(list(v.values())) for n, v in aps.items()},
             "nDCG@10": {n: mx.mean(list(v.values())) for n, v in nds.items()},
         }
-        if "hirewise" in aps and "tfidf" in aps:
-            bs = mx.paired_bootstrap(aps["hirewise"], aps["tfidf"])
-            p = mx.paired_permutation_test(aps["hirewise"], aps["tfidf"])
+        hw_keys = [k for k in aps if k.startswith("hirewise")]
+        for hk in hw_keys:
+            bs = mx.paired_bootstrap(aps[hk], aps["tfidf"])
+            p = mx.paired_permutation_test(aps[hk], aps["tfidf"])
             bs["p_value"] = p
             bs["threshold_pct"] = args.threshold
             bs["meets_threshold_point_estimate"] = bs["rel_delta_pct"] >= args.threshold
             bs["meets_threshold_ci_lower_bound"] = bs["rel_ci_low_pct"] >= args.threshold
-            block["hirewise_vs_tfidf"] = bs
+            block[f"{hk}_vs_tfidf"] = bs
         report["results"][binar] = block
 
         print(f"--- binarisation: {binar}  (queries scored: {block['n_scored_queries']}) ---")
         for n, v in sorted(block["MAP"].items(), key=lambda kv: -kv[1]):
             print(f"   MAP  {n:<10} {v:.4f}      nDCG@10 {block['nDCG@10'][n]:.4f}")
-        if "hirewise_vs_tfidf" in block:
-            b = block["hirewise_vs_tfidf"]
-            print(f"   HireWise vs TF-IDF: {b['rel_delta_pct']:+.1f}% relative "
+        for hk in [k for k in block if k.endswith("_vs_tfidf")]:
+            b = block[hk]
+            print(f"   {hk[:-9]} vs TF-IDF: {b['rel_delta_pct']:+.1f}% relative "
                   f"(95% CI {b['rel_ci_low_pct']:+.1f}% .. {b['rel_ci_high_pct']:+.1f}%), "
                   f"p={b['p_value']:.4f}")
-            print(f"   >= {args.threshold:.0f}% point estimate: "
+            print(f"      >= {args.threshold:.0f}% point estimate: "
                   f"{b['meets_threshold_point_estimate']};  CI lower bound: "
                   f"{b['meets_threshold_ci_lower_bound']}")
         print()
