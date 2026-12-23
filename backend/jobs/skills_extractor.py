@@ -286,6 +286,31 @@ METHODOLOGIES: Dict[str, List[str]] = {
     "Functional Programming": ["functional programming", "fp", "pure functions"],
 }
 
+# Team process and ceremony skills. A resume's project section is a terse
+# artefact listing ("Stack: Java 17, Spring Boot 3, React 18"), so it cannot
+# evidence how a team worked - that lives in the experience section, which the
+# responsibilities dimension already scores against the whole resume.
+#
+# These are excluded when deciding whether a JD duty is scorable against the
+# portfolio. Without that, a posting whose only tech-naming duties were
+# "participate in Agile ceremonies" and "work with cross-functional teams in an
+# Agile environment" scored project coverage 0.0 - counting "cannot be measured
+# from a project blurb" as "candidate failed" - even though the portfolio
+# demonstrated 10 of the 13 skills the JD asked for.
+#
+# Only genuine process lives here. REST API, OAuth, Microservices, CI/CD and the
+# rest of METHODOLOGIES describe things a project really can demonstrate, so
+# they stay scorable.
+_NON_PORTFOLIO_SKILLS: Set[str] = {
+    "Agile", "Scrum", "Kanban", "SAFe",
+    "TDD", "BDD",
+    "Code Review", "Version Control",
+}
+assert _NON_PORTFOLIO_SKILLS <= set(METHODOLOGIES), (
+    "_NON_PORTFOLIO_SKILLS names skills absent from METHODOLOGIES: "
+    f"{sorted(_NON_PORTFOLIO_SKILLS - set(METHODOLOGIES))}"
+)
+
 ALL_SKILL_CATEGORIES: Dict[str, Dict[str, List[str]]] = {
     "Programming Languages": PROGRAMMING_LANGUAGES,
     "Frontend Frameworks": FRONTEND_FRAMEWORKS,
@@ -1552,6 +1577,17 @@ _SECTION_STOP_WORDS = [
     "references", "volunteer", "training", "courses", "interests",
     "hobbies", "achievements", "activities", "qualifications",
     "benefits", "about us", "about the company", "compensation",
+    # Header forms of the requirements block. "qualifications" above is safe as
+    # a bare word, but a bare "requirements" is not: this matcher is a
+    # substring test with only a length guard, so it would truncate a duty list
+    # at ordinary phrasings like "Gather and analyse requirements from
+    # stakeholders." These forms only occur as headers.
+    #
+    # Without them, a posting headed "Requirements:" leaked its whole skills
+    # block into the responsibilities section, where the requirements sentence
+    # then scored as though it were a duty the portfolio had demonstrated.
+    "requirements:", "key requirements", "minimum requirements",
+    "job requirements", "role requirements",
 ]
 
 
@@ -2950,7 +2986,11 @@ def compare_projects_with_job(
             resp_skills = {
                 n for cat in extract_skills_with_scores(sentence).values() for n in cat
             }
-            relevant = resp_skills & set(job_all_skill_names)
+            # Process skills do not make a duty scorable here: a project
+            # stack listing cannot evidence Agile or code review, so counting
+            # them against the portfolio measures where we looked, not the
+            # candidate. See _NON_PORTFOLIO_SKILLS.
+            relevant = (resp_skills & set(job_all_skill_names)) - _NON_PORTFOLIO_SKILLS
             if relevant:
                 per_resp.append(len(relevant & demonstrated) / len(relevant))
 

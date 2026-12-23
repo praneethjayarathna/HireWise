@@ -59,6 +59,28 @@ Note that the thresholds do not currently follow the model, so a base-model run
 uses fine-tuned thresholds. Recalibrate with `benchmark/calibrate_thresholds.py`
 before treating such a run as a fair comparison.
 
+## Re-scoring stored analyses
+
+The dashboard serves `ResumeAnalysis.analysis` straight from the database — it
+never recomputes. After changing anything in `jobs/skills_extractor.py`,
+`jobs/categorizer.py` or the weights in `_compute_rank_score`, stored rows keep
+showing the old numbers until they are rewritten:
+
+```bash
+python manage.py rescore --dry-run       # show what would change
+python manage.py rescore                 # rewrite every eligible row
+python manage.py rescore --session 3     # one session
+python manage.py rescore --id 90         # specific rows (repeatable)
+```
+
+Both the upload endpoint and this command go through
+`jobs.views.analyse_resume_for_session`, so there is one definition of what a
+score means and the two cannot drift.
+
+Rows created before the `resume_text` field existed have no text to score and
+are reported as skipped — upload those files once more and they become
+re-scorable from then on.
+
 ## Evaluation
 
 `benchmark/` ranks resumes per job description and compares HireWise against

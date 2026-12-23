@@ -232,6 +232,57 @@ def _compute_rank_score(analysis: dict, custom_weights: dict = None):
     return rank_score, breakdown
 
 
+def analyse_resume_for_session(session, resume_text, custom_weights=None):
+    """Run the full screening pipeline for one resume against one session.
+
+    Returns ``(rank_score, breakdown, full_analysis)``.
+
+    This is the single definition of what a session's resume score means. The
+    upload endpoint and the `rescore` management command both call it, so a
+    change to the pipeline reaches stored rows and new uploads identically.
+    Note it scores against ``session.job_text`` - the raw posting - which is
+    what the session flow has always used.
+    """
+    job_text = session.job_text
+    job_description = session.categorized_jd
+
+    categorized_resume = categorize(resume_text)
+    scores = compute_similarity(job_description, categorized_resume)
+    overview_data = compare_overviews(
+        job_description.get("overview", []),
+        categorized_resume.get("overview", []),
+    )
+
+    resume_projects = extract_projects(resume_text)
+    resume_certifications = extract_certifications(resume_text)
+
+    full_analysis = {
+        "categorized_resume": categorized_resume,
+        "similarity_scores": scores,
+        "overview_matches": overview_data["matches"],
+        "overview_f1_score": overview_data["f1_score"],
+        "skill_analysis": compare_skills(
+            job_text, resume_text,
+            projects=resume_projects,
+            certifications=resume_certifications,
+        ),
+        "education_analysis": compare_education(job_text, resume_text),
+        "experience_analysis": compare_experience(job_text, resume_text),
+        "responsibility_analysis": compare_responsibilities(
+            job_text, resume_text, projects=resume_projects,
+        ),
+        "certification_analysis": compare_certifications_with_job(
+            resume_text, job_text, extracted_certs=resume_certifications,
+        ),
+        "project_analysis": compare_projects_with_job(
+            resume_text, job_text, extracted_projects=resume_projects,
+        ),
+    }
+
+    rank_score, breakdown = _compute_rank_score(full_analysis, custom_weights=custom_weights)
+    return rank_score, breakdown, full_analysis
+
+
 class JobDescriptionAnalyzeView(APIView):
     """
     POST /api/jobs/analyze/
@@ -499,54 +550,6 @@ class UploadResumeToSessionView(APIView):
                 status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
 
-        job_text = session.job_text
-        job_description = session.categorized_jd
-
-        categorized_resume = categorize(resume_text)
-        scores = compute_similarity(job_description, categorized_resume)
-        overview_data    = compare_overviews(
-            job_description.get("overview", []),
-            categorized_resume.get("overview", []),
-        )
-        overview_matches = overview_data["matches"]
-        overview_f1      = overview_data["f1_score"]
-
-        resume_projects = extract_projects(resume_text)
-        resume_certifications = extract_certifications(resume_text)
-
-        skill_analysis = compare_skills(
-            job_text, resume_text,
-            projects=resume_projects,
-            certifications=resume_certifications,
-        )
-        education_analysis = compare_education(job_text, resume_text)
-        experience_analysis = compare_experience(job_text, resume_text)
-        responsibility_analysis = compare_responsibilities(
-            job_text, resume_text,
-            projects=resume_projects,
-        )
-        certification_analysis = compare_certifications_with_job(
-            resume_text, job_text,
-            extracted_certs=resume_certifications,
-        )
-        project_analysis = compare_projects_with_job(
-            resume_text, job_text,
-            extracted_projects=resume_projects,
-        )
-
-        full_analysis = {
-            "categorized_resume": categorized_resume,
-            "similarity_scores": scores,
-            "overview_matches": overview_matches,
-            "overview_f1_score": overview_f1,
-            "skill_analysis": skill_analysis,
-            "education_analysis": education_analysis,
-            "experience_analysis": experience_analysis,
-            "responsibility_analysis": responsibility_analysis,
-            "certification_analysis": certification_analysis,
-            "project_analysis": project_analysis,
-        }
-
         custom_weights = None
         weights_raw = request.data.get('weights')
         if weights_raw:
@@ -555,11 +558,14 @@ class UploadResumeToSessionView(APIView):
             except (json.JSONDecodeError, TypeError):
                 custom_weights = None
 
-        rank_score, breakdown = _compute_rank_score(full_analysis, custom_weights=custom_weights)
+        rank_score, breakdown, full_analysis = analyse_resume_for_session(
+            session, resume_text, custom_weights=custom_weights
+        )
 
         resume_obj = ResumeAnalysis.objects.create(
             session=session,
             filename=file.name,
+            resume_text=resume_text,
             rank_score=rank_score,
             score_breakdown=breakdown,
             analysis=full_analysis,
