@@ -2919,6 +2919,7 @@ def compare_projects_with_job(
     # portfolio collectively demonstrates what the job requires in practice.
     # We match project→responsibility (not JD→project) so a small number of
     # projects is not unfairly penalised against many JD duty sentences.
+    scorable_resp = False
     if job_resp_sentences:
         # What share of the JD's responsibilities the portfolio actually
         # evidences. Two changes from the previous formula:
@@ -2932,29 +2933,45 @@ def compare_projects_with_job(
         #    skills are demonstrated, which is countable. Project descriptions
         #    are terse stack listings, so prose-to-prose cosine against a duty
         #    sentence often sits under the gate and collapsed the whole
-        #    component to zero. Semantic similarity is kept only as the
-        #    fallback for duties that name no skill at all.
+        #    component to zero.
+        # A duty is scorable here only if it names technology the portfolio
+        # could demonstrate. "Mentor junior engineers", "collaborate with
+        # cross-functional teams" and the like name none: a terse project stack
+        # listing cannot evidence them, and their prose-to-prose cosine against
+        # one sits around 0.15-0.23, well under PROJ_RESP_GATE.
+        #
+        # Scoring those as 0 counted "cannot be measured here" as "candidate
+        # failed", which is what drove this component to 0.0% on postings whose
+        # duties are written as prose. They are excluded from the average
+        # instead - the responsibilities dimension already scores them against
+        # the whole resume, which is the right place for them.
         per_resp: List[float] = []
-        for j, sentence in enumerate(job_resp_sentences):
+        for sentence in job_resp_sentences:
             resp_skills = {
                 n for cat in extract_skills_with_scores(sentence).values() for n in cat
             }
             relevant = resp_skills & set(job_all_skill_names)
             if relevant:
                 per_resp.append(len(relevant & demonstrated) / len(relevant))
-            else:
-                per_resp.append(_calibrated(float(resp_sim[:, j].max()), PROJ_RESP_GATE))
-        coverage_score = float(np.mean(per_resp)) if per_resp else 0.0
-    else:
-        coverage_score = 0.0
 
-    # Final quality_score:
-    #   JD has responsibility sentences → coverage (60%) drives; relevance (40%) supports
-    #   No JD responsibilities found   → relevance only
-    if job_resp_sentences:
-        quality_score = round(0.60 * coverage_score + 0.40 * relevance_score, 3)
+        if per_resp:
+            coverage_score = float(np.mean(per_resp))
+            scorable_resp = True
+        else:
+            # No duty named any technology. Rather than invent a zero, fall back
+            # to the evidence that does exist: the share of required skills the
+            # portfolio demonstrates.
+            coverage_score = relevance_score
     else:
-        quality_score = round(relevance_score, 3)
+        # The posting has no parseable responsibilities section. Same reasoning:
+        # the absence of anything to score against is not a failure by the
+        # candidate, so fall back rather than zeroing 60% of this dimension.
+        coverage_score = relevance_score
+
+    # Final quality_score: coverage (60%) drives, relevance (40%) supports.
+    # coverage_score has already fallen back to relevance_score in both of the
+    # cases where nothing could be scored, so no special case is needed here.
+    quality_score = round(0.60 * coverage_score + 0.40 * relevance_score, 3)
 
     return {
         "projects": [
@@ -2973,6 +2990,8 @@ def compare_projects_with_job(
             f"Found {len(resume_projects)} project(s). "
             f"{high_relevance} relate to skills sought by the job ({overall_match_score}% relevance)."
             + (f" Responsibility coverage: {round(coverage_score * 100, 1)}%."
-               if job_resp_sentences else "")
+               if scorable_resp else
+               " No stated responsibility named a specific technology, so this is "
+               "scored on demonstrated skill coverage.")
         ),
     }
