@@ -75,6 +75,45 @@ def _calibrated(similarity: float, floor: float) -> float:
         return 0.0
     return min(1.0, (similarity - floor) / max(1e-9, 1.0 - floor))
 
+
+# Duty-match credit scale. Measured against the fine-tuned checkpoint on real
+# JD-duty / resume-bullet pairs:
+#
+#   identical text ............ 1.00     (never happens in practice)
+#   near-identical wording .... 0.79
+#   excellent / good matches .. 0.32 - 0.66
+#   unrelated duties .......... 0.05 - 0.08
+#
+# A resume never restates a JD verbatim, so a genuinely excellent match tops
+# out near 0.70. Feeding raw cosine straight into a percentage therefore caps
+# this dimension at roughly 65% for a flawless candidate, which is why four
+# well-matched duties out of five displayed as 43%.
+#
+# Clearing EXP_PAIR_GATE already means real alignment - the gate sits five to
+# eight times above the unrelated-duty noise floor - so a match at the gate
+# earns RESP_FLOOR_CREDIT rather than nothing. Anchoring 0% at the gate instead
+# would score the 0.43-0.44 matches near zero and drive this dimension DOWN to
+# ~30%, which is the opposite of what the evidence supports.
+RESP_MATCH_CEILING = 0.72   # cosine at which a duty match counts as complete
+# Half credit: a match at the gate is "these align, but loosely". At 0.60 a
+# candidate loosely brushing all five duties (61.3%) outscored one strongly
+# demonstrating four of five (61.0%), which inverts the ordering that matters.
+RESP_FLOOR_CREDIT = 0.50    # credit for a match sitting exactly on the gate
+
+
+def _duty_credit(similarity: float) -> float:
+    """Credit for one matched duty: RESP_FLOOR_CREDIT at the gate, 1.0 at
+    RESP_MATCH_CEILING, linear between, clipped outside.
+
+    Duties below EXP_PAIR_GATE are not matched at all and never reach here;
+    they score 0 by being absent from the numerator.
+    """
+    if similarity <= EXP_PAIR_GATE:
+        return 0.0
+    span = max(1e-9, RESP_MATCH_CEILING - EXP_PAIR_GATE)
+    frac = min(1.0, (similarity - EXP_PAIR_GATE) / span)
+    return RESP_FLOOR_CREDIT + (1.0 - RESP_FLOOR_CREDIT) * frac
+
 # ---------------------------------------------------------------------------
 # Skill database
 # ---------------------------------------------------------------------------
@@ -1756,6 +1795,8 @@ def _semantic_compare_duties(
                         "job_duty": responsibilities[i],
                         "experience_duty": exp_texts[j],
                         "similarity": round(float(similarity_matrix[i, j]), 3),
+                        "match_quality": round(
+                            _duty_credit(float(similarity_matrix[i, j])), 3),
                     })
                     matched_resp.add(i)
                     matched_exp.add(j)
@@ -1768,6 +1809,7 @@ def _semantic_compare_duties(
                 "job_duty": responsibilities[i],
                 "experience_duty": exp_texts[best_j],
                 "similarity": round(best_sim, 3),
+                "match_quality": round(_duty_credit(best_sim), 3),
             })
             matched_resp.add(i)
             matched_exp.add(best_j)
@@ -1849,6 +1891,8 @@ def compare_responsibilities(
                     "job_duty": m["job_duty"],
                     "project_contribution": m["experience_duty"],
                     "similarity": m["similarity"],
+                    "match_quality": m.get("match_quality",
+                                           round(_duty_credit(m["similarity"]), 3)),
                 })
             still_unmatched = proj_comparison["unmatched_responsibilities"]
 
@@ -1856,15 +1900,22 @@ def compare_responsibilities(
     exp_score = exp_comparison["score"]
     effective_score = round((len(matched_via_exp) + len(matched_via_proj)) / total * 100, 1) if total else 0
 
-    # Mean cosine similarity across ALL JD duties — matched duties (above the
-    # 0.50 threshold) contribute their actual similarity; unmatched duties
-    # contribute 0.  This captures both coverage and match quality without
-    # rewarding background SBERT noise from unrelated text.
+    # Mean duty credit across ALL JD duties. A duty matched above EXP_PAIR_GATE
+    # contributes its calibrated credit (see _duty_credit); an unmatched duty
+    # contributes 0, so the figure still reflects coverage as well as quality.
+    #
+    # This was the mean RAW cosine, which conflated "how confident is this
+    # match" with "how good is this candidate". Because a resume paraphrases
+    # rather than copies a JD, raw cosine for an excellent match sits near
+    # 0.65, so the dimension could not exceed ~65% however good the candidate
+    # was - four strong matches out of five scored 43%.
     matched_sims = (
         [m["similarity"] for m in matched_via_exp]
         + [m["similarity"] for m in matched_via_proj]
     )
-    mean_similarity = round(sum(matched_sims) / total, 3) if total else 0.0
+    mean_similarity = (
+        round(sum(_duty_credit(s) for s in matched_sims) / total, 3) if total else 0.0
+    )
 
     # Build explanation using the threshold-free mean_similarity (consistent with score breakdown)
     mean_pct = round(mean_similarity * 100, 1)

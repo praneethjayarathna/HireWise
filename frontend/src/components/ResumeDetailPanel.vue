@@ -257,7 +257,7 @@
                     <span class="duty-sep">↔</span>
                     <span class="duty-res">{{ d.experience_duty }}</span>
                   </div>
-                  <span class="duty-sim">{{ (d.similarity * 100).toFixed(0) }}% match</span>
+                  <span class="duty-sim">{{ ((d.match_quality ?? d.similarity) * 100).toFixed(0) }}% match</span>
                 </div>
               </div>
             </div>
@@ -271,7 +271,7 @@
                     <span class="duty-sep">↔</span>
                     <span class="duty-res">{{ d.project_title }}</span>
                   </div>
-                  <span class="duty-sim">{{ (d.similarity * 100).toFixed(0) }}% match</span>
+                  <span class="duty-sim">{{ ((d.match_quality ?? d.similarity) * 100).toFixed(0) }}% match</span>
                 </div>
               </div>
             </div>

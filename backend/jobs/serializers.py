@@ -113,7 +113,12 @@ class OverviewMatchSerializer(serializers.Serializer):
 class DutyMatchSerializer(serializers.Serializer):
     job_duty = serializers.CharField()
     experience_duty = serializers.CharField()
+    # Raw cosine, kept for debugging and threshold calibration.
     similarity = serializers.FloatField()
+    # Calibrated 0-1 credit this match earns (see _duty_credit). This is what
+    # the UI shows; raw cosine understates a good match because a resume
+    # paraphrases a JD rather than copying it.
+    match_quality = serializers.FloatField(required=False)
 
 
 class ResponsibilityAnalysisSerializer(serializers.Serializer):

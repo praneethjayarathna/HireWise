@@ -408,7 +408,7 @@
                 <span class="duty-arrow">↔</span>
                 <span class="duty-resume">{{ duty.experience_duty }}</span>
               </div>
-              <span class="duty-similarity">{{ (duty.similarity * 100).toFixed(0) }}% match</span>
+              <span class="duty-similarity">{{ ((duty.match_quality ?? duty.similarity) * 100).toFixed(0) }}% match</span>
             </div>
           </div>
         </div>
